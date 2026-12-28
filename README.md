@@ -7,7 +7,7 @@
 
 ## 原理
 
-HyperOS 4 国行版对 GMS / FCM 推送的限制主要涉及三条链路：
+HyperOS 4 国行版对 GMS / FCM 推送的限制主要涉及四条链路：
 
 ```text
 1. Greeze / Aurogon 进程冻结链：
@@ -20,7 +20,12 @@ HyperOS 4 国行版对 GMS / FCM 推送的限制主要涉及三条链路：
      → LaunchMode 下目标不在 mImmobulusModeWhiteList
      → 不解冻目标 → 广播无响应 (no response to broadcast)
 
-3. 夜间睡眠模式 eBPF 防火墙链（23:00–07:00，地震预警开启时）：
+3. PowerKeeper AppStandby 限网链（云控开启时）：
+   AppStandbyController.updateRuleForUidLocked(uid, rule=1)
+     → DeviceIdlePolicyHelper.r(uid, true) → IUsageStatsManager.setAppInactive
+     → 触发内核 STANDBY_MATCH / miui_standby 防火墙链限制后台网络
+
+4. 夜间睡眠模式 eBPF 防火墙链（23:00–07:00，地震预警开启且静置入睡时）：
    PhoneSleepModeController → sleep_mode_network_white_apps（含 xmsf，不含 GMS）
      → MiuiNetworkPolicyManagerService → BpfNetMaps.enableSleepModeChain(true) [bit 0x4000]
      → 内核层拦截 GMS 数据包（心跳 ~60s 超时 Close err:6，随后 5~15ms 本地秒拒 err:3，亮屏解除）
