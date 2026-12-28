@@ -79,5 +79,4 @@ base {
 dependencies {
     compileOnly 'androidx.annotation:annotation:1.10.0'
     compileOnly 'io.github.libxposed:api:102.0.0'
-    compileOnly project(":hiddenapi:stubs")
 }

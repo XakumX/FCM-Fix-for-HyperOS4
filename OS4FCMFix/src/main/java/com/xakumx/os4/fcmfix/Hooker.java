@@ -5,11 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.os.Build;
-import android.os.PowerExemptionManager;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.RequiresApi;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
@@ -758,14 +756,15 @@ public class Hooker extends XposedModule {
 
     // ---------------- system_server:AMS 广播 ----------------
 
-    private static PowerExemptionManager powerExemptionManager = null;
+    private static volatile Object powerExemptionManager = null;
 
-    @RequiresApi(Build.VERSION_CODES.S)
-    private static PowerExemptionManager getPowerExemptionManager(Context context) {
-        if (powerExemptionManager == null) {
-            powerExemptionManager = new PowerExemptionManager(context);
+    private static Object getPowerExemptionManager(Constructor<?> ctor, Context context) throws Throwable {
+        Object mgr = powerExemptionManager;
+        if (mgr == null) {
+            mgr = ctor.newInstance(context);
+            powerExemptionManager = mgr;
         }
-        return powerExemptionManager;
+        return mgr;
     }
 
     private void hookActivityManagerService(ClassLoader classLoader) throws NoSuchFieldException {
@@ -785,6 +784,25 @@ public class Hooker extends XposedModule {
         }
         var infoField = ProcessRecordClass.getDeclaredField("info");
         infoField.setAccessible(true);
+
+        Constructor<?> pemCtor = null;
+        Method pemAddTempAllowList = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                Class<?> pemClass = Utils.findClass(classLoader, "android.os.PowerExemptionManager");
+                if (pemClass != null) {
+                    pemCtor = pemClass.getDeclaredConstructor(Context.class);
+                    pemCtor.setAccessible(true);
+                    pemAddTempAllowList = pemClass.getDeclaredMethod("addToTemporaryAllowList",
+                            String.class, int.class, String.class, long.class);
+                    pemAddTempAllowList.setAccessible(true);
+                }
+            } catch (Throwable e) {
+                hookFail("PowerExemptionManager resolve", e);
+            }
+        }
+        final Constructor<?> finalPemCtor = pemCtor;
+        final Method finalPemAdd = pemAddTempAllowList;
 
         Method broadcastMethod = Utils.findMethodWithMaxParams(ActivityManagerServiceClass,
                 "broadcastIntentWithFeature", "broadcastIntent");
@@ -824,14 +842,15 @@ public class Hooker extends XposedModule {
                             } catch (Throwable ignored) {
                             }
                             if (fromGms) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                if (finalPemCtor != null && finalPemAdd != null
                                         && intent.getPackage() instanceof String packageName
                                         && mContextField.get(chain.getThisObject()) instanceof Context mContext) {
                                     try {
-                                        getPowerExemptionManager(mContext).addToTemporaryAllowList(
+                                        Object mgr = getPowerExemptionManager(finalPemCtor, mContext);
+                                        finalPemAdd.invoke(mgr,
                                                 packageName,
                                                 102 /* PowerExemptionManager.REASON_PUSH_MESSAGING_OVER_QUOTA */,
-                                                "GOOGLE_C2DM", 2000);
+                                                "GOOGLE_C2DM", 2000L);
                                     } catch (Throwable e) {
                                         hookFail("PowerExemptionManager", e);
                                     }
