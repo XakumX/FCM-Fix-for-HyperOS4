@@ -9,8 +9,8 @@ android {
         applicationId namespace
         minSdkVersion 27
         targetSdkVersion 37
-        versionCode 120
-        versionName "1.2.0"
+        versionCode 200
+        versionName "2.0.0"
     }
 
     Properties localProperties = new Properties()
