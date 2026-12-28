@@ -40,5 +40,4 @@ powerkeeper: GmsObserver 检测 Google 不可达
 ## 致谢
 
 - [Howard20181/HyperOS_FCM_Live](https://github.com/Howard20181/HyperOS_FCM_Live)：原始模块
-- [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)：Agent
 - [dingwen07/hyperos-fcm-fix](https://github.com/dingwen07/hyperos-fcm-fix)
