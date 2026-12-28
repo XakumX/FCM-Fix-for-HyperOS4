@@ -1,6 +1,6 @@
 # OS4FCMFix 技术文档索引
 
-本目录维护 HyperOS 4（Android 17）国行版 GMS / FCM 推送限制机制的反编译分析、系统版本差异追踪与模块代码审计结论。
+本目录维护 HyperOS 4（Android 17）国行版 GMS / FCM 推送限制机制的反编译分析、系统版本差异追踪与历史审计记录。
 
 > **取证基准**：
 > - 机型：Redmi K90 Ultra（`warsaw` / SM8750，CN）
@@ -13,15 +13,18 @@
 |---|---|
 | [hyperos4_analysis.md](./hyperos4_analysis.md) | **HyperOS 4 (Android 17) GMS 限制与 FCM 断连全链路权威分析**：涵盖 Greeze/Aurogon 冻结、广播投递与自启动、**夜间睡眠模式 eBPF 防火墙链（`sleepModeChain`）**、PowerKeeper Doze/Standby/DNS 真相、`framework-ext-res.apk` 全量资源数组及已排除机制 |
 | [4.0.0.9_vs_4.0.8.0_diff.md](./4.0.0.9_vs_4.0.8.0_diff.md) | **D01 (`4.0.0.9`) vs D02 (`4.0.8.0`) 全面对比报告**：关键类 DEX/源码/资源/配置差异、兼容性评估，以及 D02 新增的 `isNoRestrictFreezeable` 睡眠模式冻结回归风险 |
-| [code_audit_1.2.0.md](./code_audit_1.2.0.md) | **模块 `1.2.0` 代码审计与修复路线图**：实锤功能缺口、代码 Bug、热重载/并发隐患、早期历史结论勘误表，以及分优先级修复清单 |
+| [code_audit_1.2.0.md](./code_audit_1.2.0.md) | **历史归档：模块 `1.2.0` 代码审计与修复路线图**：记录 `1.2.0` 时期的功能缺口、Bug 与勘误表（所列问题均已在 `2.0.0+` 中解决） |
 
-## 核心结论速览
+## 核心结论与 `2.1.0` 实现状态速览
 
-1. **待机 / 夜间 `err:3` 断网的两条独立内核防火墙链（已实机核实）**：
-   - **`AppStandby` / `STANDBY_MATCH` 链（`1.2.0` 已拦截并验证有效）**：静态 `local.config` 虽为关闭，但实机云控已开启 `AppStandbyController`（`mCloudRequiresMiuiStandbyEnable == true`），通过 `DeviceIdlePolicyHelper.r` → `IUsageStatsManager.setAppInactive` 触发 `STANDBY_MATCH` 与 `miui_standby` 链。`1.2.0` 的 `hookStandbyNetworkExemption` 借助 `AppStandbyController` 父类 `Controller.mContext` 懒缓存了 GMS UID 并在实机有效（仅需把 `DeviceIdlePolicyHelper` 侧回退字段名由 JADX 伪名 `"f232c"` 修正为真实 DEX 名 `"c"`）。
-   - **睡眠模式 eBPF 防火墙链（`bit 0x4000`，尚未 Hook）**：国行**睡眠模式（23:00–07:00）+ 地震预警开启**且真正静置入睡（`state=1`）时触发（`PhoneSleepModeController` → `MiuiNetworkPolicyManagerService` → `BpfNetMaps.enableSleepModeChain`）。`sleep_mode_network_white_apps` 放行了 `com.xiaomi.xmsf`，但**不含 `com.google.android.gms`**，直到亮屏 `ACTION_SCREEN_ON` 才关闭该链。
-2. **普通 Doze 白名单现状（已实机核实）**：
-   国行 `/product/etc/sysconfig/google.xml` 已内置 `<allow-in-power-save package="com.google.android.gms" />`，且 `DeviceIdleController.removePowerSaveWhitelistAppInternal` 无法移除系统固定白名单；GMS 在白天普通 Doze 下默认处于 `DOZABLE_MATCH` 豁免状态。
-3. **当前模块 `1.2.0` 实机运行表现与主要待修问题**：
-   - Greeze 侧拦截有效，实机 `dumpsys greezer` 显示 GMS 连续 21 天 `frozen=0s`；`AppStandby` 豁免在实机生效；
-   - 主要待修项：① 保留 `hookStandbyNetworkExemption` 并修正 `"f232c"` → `"c"`；② 补齐睡眠模式网络白名单链对 GMS 的豁免；③ 适配 D02 `isNoRestrictFreezeable` / `NO_RESTRICT_CTRL_WHITE_LIST`；④ 修复 `getDozeWhiteListApps` 重载命中 `(Context)`、`AutoStartManagerServiceStubImpl.isAllowStartService` 漏 4 参版、`AurogonImmobulusMode` 构造器早期 NPE 及 `hb()` Hook ID 冲突隐患。
+1. **待机 / 夜间 `err:3` 断网的两条独立内核防火墙链（`2.1.0` 已全部适配）**：
+   - **`AppStandby` / `STANDBY_MATCH` 链**：实机云控已开启 `AppStandbyController`（`mCloudRequiresMiuiStandbyEnable == true`），经 `setUidState` → `DeviceIdlePolicyHelper.r` → `IUsageStatsManager.setAppInactive` 触发 `STANDBY_MATCH` 与 `miui_standby` 链。`2.1.0` 在唯一上游入口 `AppStandbyController.updateRuleForUidLocked` 按 `appId` 跨用户豁免 GMS（并反优化 4 个 caller），同时移除对下游混淆方法 `DeviceIdlePolicyHelper.r` 的冗余依赖。
+   - **睡眠模式 eBPF 防火墙链（`bit 0x4000`）**：国行睡眠模式（23:00–07:00）+ 地震预警开启且静置入睡（`state=1`）时触发（`PhoneSleepModeController` → `MiuiNetworkPolicyManagerService` → `BpfNetMaps.enableSleepModeChain`）。`2.1.0` 仅 Hook `MiuiNetworkPolicyManagerService.setSleepModeWhitelistUidRules`（并反优化其 `BroadcastReceiver.onReceive`），在系统准备启用断网链前为全用户 GMS 补白，既保障不断连又绝不在空名单下反向激活断网链。
+2. **D02（`4.0.8.0`）睡眠冻结回归与 Doze 白名单（`2.1.0` 已适配）**：
+   - 将 GMS 补入 `ListAppsManager.NO_RESTRICT_CTRL_WHITE_LIST`（冷启动构造器 + 热重载 COW 静态替换），原生覆盖 `isNoRestrictFreezeable`；
+   - `GlobalFeatureConfigureHelper.getDozeWhiteListApps` 精确匹配 `(Bundle.class)` 重载，确保 `PowerKeeperAppConfigure.toDeviceIdleAppRuleCheckerParams()` 为默认 `scenario=0` 的 GMS 输出 `POLICY=0`。
+3. **当前模块 `2.1.0` 架构与核心优化**：
+   - 单文件无 `hiddenapi` / 无 `Utils.java` 依赖，精简至 **13 个零重叠核心 Hook**（`system` 11 + `com.miui.powerkeeper` 2）；
+   - AMS 临时电量豁免时长提升至 **10 秒**，并支持 `ComponentName` 回退、跨用户 `createContextAsUser` 与 `Binder.clearCallingIdentity()`；
+   - `AurogonImmobulusMode` 同步补入 `mLocalAllowList`（保障云控刷新自动保留 GMS）并统一 `synchronized (allowList)` 锁；
+   - LibXposed API 102 原地热重载采用 `Object[]{packageName, classLoader}` 安全状态 + `replaceHook` 原子替换 + 已有单例热修补。

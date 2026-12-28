@@ -20,7 +20,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -30,7 +29,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -39,30 +37,31 @@ import io.github.libxposed.api.XposedModule;
  * HyperOS 4 (Android 17) 谷歌推送修复模块 —— 基于 Redmi K90 Ultra (OS 4.0.0.9 D01 /
  * 4.0.8.0 D02) 实机框架反编译与取证结果精确适配,无 GUI。
  *
- * <p>修复链路:
+ * <p>核心修复链路(共 13 个精准 Hook,无冗余/重叠挂钩):
  * <ul>
- *   <li><b>GMS 长连接与冻结豁免</b>:关闭 {@code mGmsLimitEnabled} + 强制
- *       {@code updateGmsNetStatus} 为不限制 → 阻止 {@code triggerGMSLimitAction}
- *       移出白名单与 QuickFreeze;</li>
- *   <li><b>Aurogon / D02 睡眠冻结豁免</b>:在 {@code init} / {@code updateCloudAllowList} /
- *       {@code getNoRestrictApps} 将 GMS 补进 {@code mAllowList} 与 {@code mNoRestrictAppSet}
- *       并按需在同锁内调用 {@code TransfermLocalAllowList} 同步 UID 列表;拦截
- *       {@code isNoRestrictFreezeable} 与补加 D02 {@code NO_RESTRICT_CTRL_WHITE_LIST};</li>
- *   <li><b>AppStandby 限网豁免</b>:拦截 {@code AppStandbyController.updateRuleForUidLocked}
- *       与 {@code DeviceIdlePolicyHelper.r} 对全用户(含双开/工作资料)GMS 的下发,避免被标记
- *       inactive 触发 {@code STANDBY_MATCH} / {@code miui_standby} 限网;</li>
- *   <li><b>睡眠模式 eBPF 防火墙豁免</b>:双侧拦截
- *       {@code MiuiNetworkPolicyManagerService.setSleepModeWhitelistUidRules} 与
- *       {@code PhoneSleepModeController.getCloudAppsNetWhiteListOfEarthquakeWarn},
- *       在开启 {@code sleepModeChain} ({@code bit 0x4000}) 前自动放行全用户 GMS UID;</li>
- *   <li><b>广播投递与唤醒目标</b>:{@code isAllowBroadcast} 放行 c2dm 与 4 个重连广播,
- *       在 {@code DomesticPolicyManager.<clinit>} 完成后清理 {@code CN_DEFER_BROADCAST};
+ *   <li><b>GMS 冻结与限流总开关</b>:关闭 {@code GreezeManagerService.mGmsLimitEnabled}
+ *       → 永久阻断 {@code updateGmsNetStatus} 与 {@code MSG_GMS_MULTI_USER_LIMIT} 的
+ *       {@code triggerGMSLimitAction}(冷启动构造器 + 热重载修补已有单例);</li>
+ *   <li><b>Aurogon 冻结豁免</b>:在 {@code AurogonImmobulusMode.init} 将 GMS 补进
+ *       {@code mLocalAllowList}(保障云控刷新与 {@code isInLaunchWhiteList} 永不丢失)、
+ *       {@code mAllowList}(同锁同步 {@code TransfermLocalAllowList})及 {@code mNoRestrictAppSet};
+ *       在 {@code getNoRestrictApps} 重建 {@code mNoRestrictAppSet} 时补回 GMS;</li>
+ *   <li><b>Greeze 黑白名单与断网保护</b>:{@code ListAppsManager} 移出 {@code SYSTEM_BLACK_LIST}、
+ *       补入 {@code USE_DATA_WHITE_LIST} 与 D02 {@code NO_RESTRICT_CTRL_WHITE_LIST}(原生覆盖
+ *       {@code isNoRestrictFreezeable});{@code AwareResourceControl} 移出
+ *       {@code mNoNetworkBlackUids};</li>
+ *   <li><b>广播投递与唤醒目标</b>:{@code GreezeManagerService.isAllowBroadcast} 放行 c2dm 与
+ *       4 个重连广播(直接覆盖 {@code deferBroadcastForMiui}/{@code DomesticPolicyManager});
  *       {@code checkImmobulusModeRestrict} 让 FCM 广播在 LaunchMode 下也解冻目标应用;
  *       {@code checkApplicationAutoStart} / {@code isAllowStartService}(4 参)放行自启动;
  *       AMS 广播按目标用户为目标应用加临时电量豁免并补 {@code FLAG_INCLUDE_STOPPED_PACKAGES};</li>
- *   <li><b>黑白名单与 Doze</b>:{@code ListAppsManager} 静态黑名单移除 GMS、白名单补 GMS,
- *       {@code AwareResourceControl} 断网黑名单移除 GMS,{@code ProcessPolicy} 白名单补 GMS,
- *       {@code GlobalFeatureConfigureHelper.getDozeWhiteListApps(Bundle)} 补 GMS。</li>
+ *   <li><b>睡眠模式 eBPF 防火墙豁免</b>:拦截
+ *       {@code MiuiNetworkPolicyManagerService.setSleepModeWhitelistUidRules},仅在系统准备
+ *       启用 {@code sleepModeChain}({@code bit 0x4000})时放行全用户 GMS UID,绝不反向触发断网链;</li>
+ *   <li><b>PowerKeeper 待机限网与 Doze 豁免</b>:拦截
+ *       {@code AppStandbyController.updateRuleForUidLocked} 在上游跨用户豁免 GMS(同时阻断
+ *       {@code DeviceIdlePolicyHelper.r}、{@code mUidState} 与断网广播);拦截
+ *       {@code GlobalFeatureConfigureHelper.getDozeWhiteListApps(Bundle)} 保留系统 Doze 白名单。</li>
  * </ul>
  */
 @SuppressLint("PrivateApi")
@@ -106,12 +105,8 @@ public class Hooker extends XposedModule {
     }
 
     /**
-     * 统一挂钩入口:
-     * <ul>
-     *   <li>热重载期间若旧句柄池存在同 id 句柄,优先调用 {@code oldHandle.replaceHook(hooker)} 原子替换;
-     *       若替换失败则显式 {@code unhook()} 后回退重新安装;</li>
-     *   <li>仅在替换或安装真正成功返回句柄后才记账为已接管,杜绝双重 Hook 或静默漏卸载。</li>
-     * </ul>
+     * 统一挂钩入口:热重载期间若旧句柄池存在同 id 句柄,优先调用 {@code replaceHook} 原子替换,
+     * 失败时显式 {@code unhook} 后回退重新安装;仅成功后记入已接管集合。
      */
     private XposedInterface.HookHandle installHook(Executable exec, XposedInterface.Hooker hooker) {
         if (getApiVersion() < 102) {
@@ -136,27 +131,6 @@ public class Hooker extends XposedModule {
         return hook(exec).setId(id).intercept(hooker);
     }
 
-    /** API 102 类静态初始化器({@code <clinit>})挂钩入口,同样支持热重载原子替换。 */
-    private XposedInterface.HookHandle installClassInitHook(Class<?> clazz, XposedInterface.Hooker hooker) {
-        String id = clazz.getSimpleName() + "#<clinit>()";
-        XposedInterface.HookHandle old = oldHandlesById.remove(id);
-        if (old != null) {
-            try {
-                XposedInterface.HookHandle replaced = old.replaceHook(hooker);
-                handledOldHandles.add(old);
-                return replaced;
-            } catch (Throwable t) {
-                hookFail("replaceHook " + id + " (falling back to re-hook)", t);
-                try {
-                    old.unhook();
-                } catch (Throwable ignored) {
-                }
-                handledOldHandles.add(old);
-            }
-        }
-        return hookClassInitializer(clazz).setId(id).intercept(hooker);
-    }
-
     /** 反优化指定类中按方法名匹配的 caller 方法,防止 ART 将被 Hook 的极短方法内联。 */
     private int deoptimizeCallers(Class<?> clazz, String... methodNames) {
         if (clazz == null) return 0;
@@ -178,8 +152,7 @@ public class Hooker extends XposedModule {
 
     /**
      * 扫描 {@code outer} 的成员内部类与匿名内部类({@code Outer$1..Outer$N},传 {@code initialize=false}
-     * 不触发 {@code <clinit>}),对实现/继承 {@code ifaceOrSuper}(传 null 则不限类型)的类中匹配
-     * {@code methodName}(及可选 {@code paramTypes})的方法执行 {@code deoptimize}。
+     * 不触发 {@code <clinit>}),对匹配 {@code ifaceOrSuper}(null 则不限)的类中目标方法执行 {@code deoptimize}。
      */
     private int deoptimizeInnerClassMethod(Class<?> outer, Class<?> ifaceOrSuper,
                                            String methodName, Class<?>... paramTypes) {
@@ -283,18 +256,20 @@ public class Hooker extends XposedModule {
         return getFieldValue(obj, fallbackNames);
     }
 
-    /**
-     * 调用方已持有 {@code col} 锁时,向 String 集合增/删目标元素。
-     * 类型校验遍历寻找首个非 null 元素;删除时清理全部重复项。
-     */
-    @SuppressWarnings("unchecked")
-    private static boolean patchStringCollectionUnlocked(Collection<?> col, String value, boolean add) {
+    /** 检查集合是否为 String 集合(跳过前导 null 元素;全空或全 null 视为可操作)。 */
+    private static boolean isStringCollection(Collection<?> col) {
         for (Object item : col) {
             if (item != null) {
-                if (!(item instanceof String)) return false;
-                break;
+                return item instanceof String;
             }
         }
+        return true;
+    }
+
+    /** 调用方已持有 {@code col} 锁(或单线程独占)时,向 String 集合增/删目标元素;删除清理全部重复项。 */
+    @SuppressWarnings("unchecked")
+    private static boolean patchStringCollectionUnlocked(Collection<?> col, String value, boolean add) {
+        if (!isStringCollection(col)) return false;
         Collection<String> strCol = (Collection<String>) col;
         if (add) {
             if (strCol.contains(value)) return false;
@@ -315,12 +290,51 @@ public class Hooker extends XposedModule {
         }
     }
 
-    /** 把所有 Boolean 参数强制置 false。 */
-    private static void forceBooleanArgsFalse(Object[] args) {
-        for (int i = 0; i < args.length; i++) {
-            if (args[i] instanceof Boolean) {
-                args[i] = Boolean.FALSE;
+    /**
+     * 统一修补集合字段(兼容静态与实例字段):
+     * <ul>
+     *   <li>{@code useCow == true} 时(热重载或多线程可读的非线程安全集合),先只读检查是否已满足,
+     *       确需变更且字段非 {@code final} 时,写时复制(Copy-on-Write)原子替换字段引用,避免原位修改引发并发故障;</li>
+     *   <li>{@code skipIfEmpty == true} 时若集合为空则跳过(用于尚未初始化的静态列表)。</li>
+     * </ul>
+     */
+    @SuppressWarnings("unchecked")
+    private void patchCollectionField(Object target, Field field, String label,
+                                      boolean add, boolean useCow, boolean skipIfEmpty) {
+        if (field == null) return;
+        boolean isStatic = Modifier.isStatic(field.getModifiers());
+        if (!isStatic && target == null) return;
+        Object owner = isStatic ? null : target;
+        try {
+            Object val = field.get(owner);
+            if (!(val instanceof Collection<?> col)) return;
+            if (skipIfEmpty && col.isEmpty()) return;
+            if (useCow) {
+                boolean alreadySatisfied = add
+                        ? col.contains(GMS_PACKAGE_NAME)
+                        : !col.contains(GMS_PACKAGE_NAME);
+                if (alreadySatisfied) return;
+                if (!Modifier.isFinal(field.getModifiers()) && isStringCollection(col)) {
+                    Collection<String> copy;
+                    if (col instanceof Set<?>) {
+                        copy = new HashSet<>((Collection<String>) col);
+                    } else if (col instanceof List<?>) {
+                        copy = new ArrayList<>((Collection<String>) col);
+                    } else {
+                        copy = null;
+                    }
+                    if (copy != null && patchStringCollectionUnlocked(copy, GMS_PACKAGE_NAME, add)) {
+                        field.set(owner, copy);
+                        hookOk(label + (add ? " + GMS (COW)" : " - GMS (COW)"));
+                        return;
+                    }
+                }
             }
+            if (patchStringCollection(col, GMS_PACKAGE_NAME, add)) {
+                hookOk(label + (add ? " + GMS" : " - GMS"));
+            }
+        } catch (Throwable e) {
+            hookFail(label, e);
         }
     }
 
@@ -331,7 +345,7 @@ public class Hooker extends XposedModule {
         var classLoader = param.getClassLoader();
         this.savedState = new Object[]{"system", classLoader};
         this.isHotReload = false;
-        log(Log.INFO, TAG, "[LOAD] HyperFCM A17 v2.0.0 loading in system_server, api=" + getApiVersion());
+        log(Log.INFO, TAG, "[LOAD] HyperFCM A17 v2.1.0 loading in system_server, api=" + getApiVersion());
         try {
             hookSystemServer(classLoader);
         } catch (Throwable tr) {
@@ -342,11 +356,9 @@ public class Hooker extends XposedModule {
     private void hookSystemServer(ClassLoader classLoader) {
         runHook("GreezeManagerService", () -> hookGreezeManagerService(classLoader));
         runHook("AurogonImmobulusMode", () -> hookAurogonImmobulusMode(classLoader));
-        runHook("DomesticPolicyManager", () -> hookDomesticPolicyManager(classLoader));
         runHook("ListAppsManager", () -> hookListAppsManager(classLoader));
-        runHook("AutoStartChecks", () -> hookAutoStartChecks(classLoader));
-        runHook("ProcessPolicy", () -> hookProcessPolicy(classLoader));
         runHook("AwareResourceControl", () -> hookAwareResourceControl(classLoader));
+        runHook("AutoStartChecks", () -> hookAutoStartChecks(classLoader));
         runHook("MiuiNetworkPolicyManagerService", () -> hookSleepModeNetworkPolicy(classLoader));
         runHook("ActivityManagerService", () -> hookActivityManagerService(classLoader));
     }
@@ -368,7 +380,6 @@ public class Hooker extends XposedModule {
     private void hookPackage(String packageName, ClassLoader classLoader) {
         if ("com.miui.powerkeeper".equals(packageName)) {
             runHook("StandbyNetworkExemption", () -> hookStandbyNetworkExemption(classLoader));
-            runHook("PhoneSleepModeController", () -> hookSleepModeWhitelist(classLoader));
             runHook("GlobalFeatureConfigureHelper", () -> hookGlobalFeatureConfigureHelper(classLoader));
         }
     }
@@ -427,7 +438,6 @@ public class Hooker extends XposedModule {
         } catch (Throwable tr) {
             hookFail("Hot reload", tr);
         } finally {
-            // 仅卸载本次未被 replaceHook 接管的旧句柄
             int unhooked = 0;
             for (XposedInterface.HookHandle h : oldList) {
                 if (!handledOldHandles.contains(h)) {
@@ -456,10 +466,23 @@ public class Hooker extends XposedModule {
             return;
         }
 
-        // 0) 构造器完成后关闭 GMS 限制总开关(同时阻断 updateGmsNetStatus 与 MSG_GMS_MULTI_USER_LIMIT)
+        // 0) 关闭 GMS 限制总开关(全代码库无任何云控会改回 true;阻断 updateGmsNetStatus 与 case 10 的 triggerGMSLimitAction)
         final Field gmsLimitField = findField(GreezeManagerServiceClass,
                 "mGmsLimitEnabled", "mGmsLimitEnable", "mGmsLimit");
         if (gmsLimitField != null) {
+            if (isHotReload) {
+                // 热重载补盲:直接将已有单例上的开关置 false
+                try {
+                    Field sInstanceField = findField(GreezeManagerServiceClass, "sInstance");
+                    Object instance = sInstanceField == null ? null : sInstanceField.get(null);
+                    if (instance != null && gmsLimitField.getBoolean(instance)) {
+                        gmsLimitField.setBoolean(instance, false);
+                        hookOk("GreezeManagerService.mGmsLimitEnabled=false (hot-reload)");
+                    }
+                } catch (Throwable e) {
+                    hookFail("GreezeManagerService.mGmsLimitEnabled (hot-reload)", e);
+                }
+            }
             for (Constructor<?> ctor : GreezeManagerServiceClass.getDeclaredConstructors()) {
                 installHook(ctor, chain -> {
                     try {
@@ -474,21 +497,20 @@ public class Hooker extends XposedModule {
                     }
                 });
             }
+            hookOk("GreezeManagerService constructors x" + GreezeManagerServiceClass.getDeclaredConstructors().length);
         }
 
         // 1) isAllowBroadcast(callerUid, callerPkgName, calleeUid, calleePkgName, action)
-        //    安装期按参数个数分流,热路径直接 getArg(i) 避免每次调用 chain.getArgs() 分配列表。
+        //    入口直接放行 c2dm 与 4 个重连广播,天然跳过下游 deferBroadcastForMiui / DomesticPolicyManager.deferBroadcast。
         final Method isAllowBroadcast = findMethodLoose(GreezeManagerServiceClass, 5, "isAllowBroadcast");
         if (isAllowBroadcast != null) {
             if (isAllowBroadcast.getParameterCount() >= 5) {
                 installHook(isAllowBroadcast, chain -> {
                     if (chain.getArg(4) instanceof String action) {
-                        if (ACTION_REMOTE_INTENT.equals(action)) {
+                        if (ACTION_REMOTE_INTENT.equals(action) || CN_DEFER_BROADCAST.contains(action)) {
                             if (isGmsCallee(chain.getArg(1)) || isGmsCallee(chain.getArg(3))) {
                                 return true;
                             }
-                        } else if (CN_DEFER_BROADCAST.contains(action) && isGmsCallee(chain.getArg(3))) {
-                            return true;
                         }
                     }
                     return chain.proceed();
@@ -513,31 +535,7 @@ public class Hooker extends XposedModule {
             hookFail("GreezeManagerService.isAllowBroadcast", new NoSuchMethodException("isAllowBroadcast"));
         }
 
-        // 2) updateGmsNetStatus(boolean):低频双保险,避免向 Handler 投递无效限制任务
-        final Method updateGmsNetStatus = findMethodLoose(GreezeManagerServiceClass, 1, "updateGmsNetStatus");
-        if (updateGmsNetStatus != null) {
-            if (updateGmsNetStatus.getParameterCount() == 1
-                    && (updateGmsNetStatus.getParameterTypes()[0] == boolean.class
-                    || updateGmsNetStatus.getParameterTypes()[0] == Boolean.class)) {
-                installHook(updateGmsNetStatus, chain -> {
-                    if (Boolean.TRUE.equals(chain.getArg(0))) {
-                        return chain.proceed(new Object[]{Boolean.FALSE});
-                    }
-                    return chain.proceed();
-                });
-            } else {
-                installHook(updateGmsNetStatus, chain -> {
-                    var args = chain.getArgs().toArray();
-                    forceBooleanArgsFalse(args);
-                    return chain.proceed(args);
-                });
-            }
-            hookOk("GreezeManagerService." + updateGmsNetStatus.getName());
-        } else {
-            hookFail("GreezeManagerService.updateGmsNetStatus", new NoSuchMethodException("updateGmsNetStatus"));
-        }
-
-        // 3) checkImmobulusModeRestrict(String targetPkgName, String action):
+        // 2) checkImmobulusModeRestrict(String targetPkgName, String action):
         //    LaunchMode 下 FCM 广播返回 false,确保系统继续执行 thawUidAsync 解冻目标应用。
         final Method checkRestrict = findMethodLoose(GreezeManagerServiceClass, 2, "checkImmobulusModeRestrict");
         if (checkRestrict != null) {
@@ -577,225 +575,116 @@ public class Hooker extends XposedModule {
 
         final Method transferLocalAllowList = findMethodLoose(AurogonClass, 1, "TransfermLocalAllowList");
         final var transferInvoker = transferLocalAllowList == null ? null : getInvoker(transferLocalAllowList);
+        final Field mLocalAllowListField = findField(AurogonClass, "mLocalAllowList");
         final Field mAllowListField = findField(AurogonClass, "mAllowList");
         final Field mAllowUidListField = findField(AurogonClass, "mAllowUidList");
         final Field mNoRestrictAppSetField = findField(AurogonClass, "mNoRestrictAppSet");
         final Field mPmField = findField(AurogonClass, "mPm");
 
-        XposedInterface.Hooker ensureGmsAllowed = chain -> {
+        // 热重载补盲:直接对已有单例补齐 mLocalAllowList / mAllowList / mNoRestrictAppSet
+        if (isHotReload) {
+            try {
+                Field sInstanceField = findField(AurogonClass, "sInstance");
+                Object instance = sInstanceField == null ? null : sInstanceField.get(null);
+                if (instance != null) {
+                    patchCollectionField(instance, mLocalAllowListField,
+                            "AurogonImmobulusMode.mLocalAllowList", true, true, false);
+                    syncAurogonAllowList(instance, mAllowListField, mAllowUidListField, mPmField, transferInvoker);
+                    patchCollectionField(instance, mNoRestrictAppSetField,
+                            "AurogonImmobulusMode.mNoRestrictAppSet", true, true, false);
+                }
+            } catch (Throwable e) {
+                hookFail("AurogonImmobulusMode hot-reload patch", e);
+            }
+        }
+
+        // 1) init(Context, HandlerThread, GreezeManagerService):
+        //    同时补加 mLocalAllowList(保障后续 updateCloudAllowList 刷新与 isInLaunchWhiteList 自动包含 GMS)、
+        //    mAllowList(同锁同步 TransfermLocalAllowList)及 mNoRestrictAppSet。
+        XposedInterface.Hooker onInitHook = chain -> {
             Object result = chain.proceed();
-            addGmsToAurogonExemption(chain.getThisObject(), mAllowListField, mAllowUidListField,
-                    mNoRestrictAppSetField, mPmField, transferInvoker);
+            Object target = chain.getThisObject();
+            patchCollectionField(target, mLocalAllowListField,
+                    "AurogonImmobulusMode.mLocalAllowList", true, false, false);
+            syncAurogonAllowList(target, mAllowListField, mAllowUidListField, mPmField, transferInvoker);
+            patchCollectionField(target, mNoRestrictAppSetField,
+                    "AurogonImmobulusMode.mNoRestrictAppSet", true, false, false);
             return result;
         };
 
-        // 1) init(Context, HandlerThread, GreezeManagerService):此时 mPm 与 mLocalAllowList 均已就绪
         Method initMethod = findMethodLoose(AurogonClass, 3, "init");
         if (initMethod != null) {
-            installHook(initMethod, ensureGmsAllowed);
+            installHook(initMethod, onInitHook);
             hookOk("AurogonImmobulusMode." + initMethod.getName());
         } else {
             for (Constructor<?> ctor : AurogonClass.getDeclaredConstructors()) {
-                installHook(ctor, ensureGmsAllowed);
+                installHook(ctor, onInitHook);
             }
             hookOk("AurogonImmobulusMode constructors fallback x"
                     + AurogonClass.getDeclaredConstructors().length);
         }
 
-        // 2) 云端白名单刷新后补加
-        Method updateCloudMethod = findMethodByName(AurogonClass, "updateCloudAllowList");
-        if (updateCloudMethod != null) {
-            installHook(updateCloudMethod, ensureGmsAllowed);
-            hookOk("AurogonImmobulusMode.updateCloudAllowList");
-        }
-
-        // 3) Settings(MILLET_NO_RESTRICT_APP) 变化清空重建 mNoRestrictAppSet 后补加
+        // 2) Settings(MILLET_NO_RESTRICT_APP) 变化清空重建 mNoRestrictAppSet 时仅补回 mNoRestrictAppSet
         Method getNoRestrictMethod = findMethodByName(AurogonClass, "getNoRestrictApps");
         if (getNoRestrictMethod != null) {
-            installHook(getNoRestrictMethod, ensureGmsAllowed);
+            installHook(getNoRestrictMethod, chain -> {
+                Object result = chain.proceed();
+                patchCollectionField(chain.getThisObject(), mNoRestrictAppSetField,
+                        "AurogonImmobulusMode.mNoRestrictAppSet", true, true, false);
+                return result;
+            });
             hookOk("AurogonImmobulusMode.getNoRestrictApps");
-        }
-
-        // 4) D02(4.0.8.0) 睡眠模式冻结回归修复:isNoRestrictFreezeable(String, int) 对 GMS 恒返回 false
-        Method isNoRestrictFreezeable = findMethodLoose(AurogonClass, 2, "isNoRestrictFreezeable");
-        if (isNoRestrictFreezeable != null) {
-            final int pkgIdx = findArgIndex(isNoRestrictFreezeable, String.class);
-            if (pkgIdx >= 0) {
-                installHook(isNoRestrictFreezeable, chain -> {
-                    if (GMS_PACKAGE_NAME.equals(chain.getArg(pkgIdx))) {
-                        return false;
-                    }
-                    return chain.proceed();
-                });
-            } else {
-                installHook(isNoRestrictFreezeable, chain -> {
-                    for (Object a : chain.getArgs()) {
-                        if (GMS_PACKAGE_NAME.equals(a)) return false;
-                    }
-                    return chain.proceed();
-                });
-            }
-            Class<?> filterMgrClass = findClass(classLoader, "com.miui.server.greeze.AurogonFilterManager");
-            int deopt = deoptimizeCallers(filterMgrClass, "filter");
-            hookOk("AurogonImmobulusMode." + isNoRestrictFreezeable.getName() + " (deopt callers=" + deopt + ")");
         }
     }
 
     /**
-     * 把 GMS 补加进 Aurogon 白名单(mAllowList)与 QuickFreeze 豁免集合(mNoRestrictAppSet)。
-     * 对 mAllowList 的修改与 TransfermLocalAllowList 同步在同一把 {@code synchronized (allowList)}
-     * 锁内完成,与原生 {@code updateCloudAllowList()} 保持一致。
+     * 在同一把 {@code synchronized (allowList)} 锁内补加 GMS 到 {@code mAllowList},
+     * 并在发生新增或 {@code mAllowUidList} 缺失 GMS UID 时调用 {@code TransfermLocalAllowList} 同步。
      */
-    private void addGmsToAurogonExemption(Object target, Field mAllowListField, Field mAllowUidListField,
-                                          Field mNoRestrictAppSetField, Field mPmField,
-                                          XposedInterface.Invoker<?, Method> transferInvoker) {
+    private void syncAurogonAllowList(Object target, Field mAllowListField, Field mAllowUidListField,
+                                      Field mPmField, XposedInterface.Invoker<?, Method> transferInvoker) {
         try {
-            if (mAllowListField != null && mAllowListField.get(target) instanceof Collection<?> allowList) {
-                boolean added;
-                boolean synced = false;
-                Object pmObj = mPmField == null ? null : mPmField.get(target);
-                int gmsAppId = resolveSysGmsAppId(pmObj instanceof PackageManager pm ? pm : null);
+            if (mAllowListField == null || !(mAllowListField.get(target) instanceof Collection<?> allowList)) {
+                return;
+            }
+            boolean added;
+            boolean synced = false;
+            Object pmObj = mPmField == null ? null : mPmField.get(target);
+            int gmsAppId = resolveSysGmsAppId(pmObj instanceof PackageManager pm ? pm : null);
 
-                synchronized (allowList) {
-                    added = patchStringCollectionUnlocked(allowList, GMS_PACKAGE_NAME, true);
-                    boolean needSync = added;
-                    if (!needSync && mAllowUidListField != null
-                            && mAllowUidListField.get(target) instanceof Collection<?> uids) {
-                        if (uids.isEmpty()) {
-                            needSync = true;
-                        } else if (gmsAppId > 0) {
-                            boolean foundGmsUid = false;
-                            for (Object u : uids) {
-                                if (u instanceof Integer iv && (iv % PER_USER_RANGE) == gmsAppId) {
-                                    foundGmsUid = true;
-                                    break;
-                                }
+            synchronized (allowList) {
+                added = patchStringCollectionUnlocked(allowList, GMS_PACKAGE_NAME, true);
+                boolean needSync = added;
+                if (!needSync && mAllowUidListField != null
+                        && mAllowUidListField.get(target) instanceof Collection<?> uids) {
+                    if (uids.isEmpty()) {
+                        needSync = true;
+                    } else if (gmsAppId > 0) {
+                        boolean foundGmsUid = false;
+                        for (Object u : uids) {
+                            if (u instanceof Integer iv && (iv % PER_USER_RANGE) == gmsAppId) {
+                                foundGmsUid = true;
+                                break;
                             }
-                            if (!foundGmsUid) needSync = true;
                         }
-                    }
-                    boolean pmReady = mPmField == null || pmObj != null;
-                    if (transferInvoker != null && pmReady && needSync) {
-                        transferInvoker.invoke(target, allowList);
-                        synced = true;
+                        if (!foundGmsUid) needSync = true;
                     }
                 }
-                if (added) {
-                    hookOk("AurogonImmobulusMode.mAllowList + GMS");
+                boolean pmReady = mPmField == null || pmObj != null;
+                if (transferInvoker != null && pmReady && needSync) {
+                    transferInvoker.invoke(target, allowList);
+                    synced = true;
                 }
-                if (synced && added) {
-                    hookOk("AurogonImmobulusMode.TransfermLocalAllowList synced");
-                }
+            }
+            if (added) {
+                hookOk("AurogonImmobulusMode.mAllowList + GMS");
+            }
+            if (synced && added) {
+                hookOk("AurogonImmobulusMode.TransfermLocalAllowList synced");
             }
         } catch (Throwable e) {
             hookFail("AurogonImmobulusMode.mAllowList", e);
         }
-        try {
-            if (mNoRestrictAppSetField != null
-                    && patchStringCollection(mNoRestrictAppSetField.get(target), GMS_PACKAGE_NAME, true)) {
-                hookOk("AurogonImmobulusMode.mNoRestrictAppSet + GMS");
-            }
-        } catch (Throwable e) {
-            hookFail("AurogonImmobulusMode.mNoRestrictAppSet", e);
-        }
-    }
-
-    // ---------------- system_server:DomesticPolicyManager ----------------
-
-    private static boolean clearCnDeferBroadcast(Field deferListField) {
-        if (deferListField == null) return false;
-        try {
-            if (deferListField.get(null) instanceof Collection<?> list) {
-                synchronized (list) {
-                    list.removeAll(CN_DEFER_BROADCAST);
-                }
-                return true;
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
-
-    private void installDeferBroadcastFallback(Class<?> domesticClass) {
-        final Method deferBroadcast = findMethodLoose(domesticClass, 1, "deferBroadcast");
-        if (deferBroadcast != null) {
-            installHook(deferBroadcast, chain -> false);
-            hookOk("DomesticPolicyManager." + deferBroadcast.getName() + " (fallback)");
-        } else {
-            hookFail("DomesticPolicyManager.deferBroadcast", new NoSuchMethodException("deferBroadcast"));
-        }
-    }
-
-    /**
-     * 国内策略广播延迟链为单入口嵌套:isAllowBroadcast → deferBroadcastForMiui →
-     * DomesticPolicyManager.deferBroadcast(action) → CN_DEFER_BROADCAST.contains(action)。
-     *
-     * <p>冷启动阶段绝不调用 {@code deferListField.get(null)} 以免提前触发
-     * {@code DomesticPolicyManager.<clinit>}(及其中的 {@code HyperOSCustFeatureResolve});
-     * 改为通过 API 102 {@code hookClassInitializer} 在 {@code <clinit>} 正常完成后清理。
-     * 热重载阶段系统早已完成初始化,直接清理静态集合即可;若集合不可变则自动回退 Hook {@code deferBroadcast}。
-     */
-    private void hookDomesticPolicyManager(ClassLoader classLoader) {
-        var DomesticClass = findClass(classLoader, "com.miui.server.greeze.DomesticPolicyManager");
-        if (DomesticClass == null) {
-            hookFail("DomesticPolicyManager class", new ClassNotFoundException("class not found"));
-            return;
-        }
-        final Field deferListField = findField(DomesticClass, "CN_DEFER_BROADCAST");
-
-        // 热重载阶段:系统早已初始化完成,直接清理静态字段(零 Hook)
-        if (isHotReload) {
-            if (clearCnDeferBroadcast(deferListField)) {
-                hookOk("DomesticPolicyManager.CN_DEFER_BROADCAST cleared (hot-reload, zero-hook)");
-            } else {
-                installDeferBroadcastFallback(DomesticClass);
-            }
-            return;
-        }
-
-        // 冷启动阶段:绝不提前触发 <clinit>,优先使用 API 102 hookClassInitializer 延迟清理
-        if (deferListField != null && getApiVersion() >= 102) {
-            try {
-                installClassInitHook(DomesticClass, chain -> {
-                    Object res = chain.proceed();
-                    if (clearCnDeferBroadcast(deferListField)) {
-                        hookOk("DomesticPolicyManager.CN_DEFER_BROADCAST cleared (clinit)");
-                    } else {
-                        installDeferBroadcastFallback(DomesticClass);
-                    }
-                    return res;
-                });
-                hookOk("DomesticPolicyManager.<clinit> watcher");
-                return;
-            } catch (Throwable t) {
-                hookFail("DomesticPolicyManager.hookClassInitializer (falling back to ctor)", t);
-            }
-        }
-
-        // API < 102 或 hookClassInitializer 不可用时:挂钩构造器在首次实例化后清理
-        Constructor<?>[] ctors = DomesticClass.getDeclaredConstructors();
-        if (deferListField != null && ctors.length > 0) {
-            final AtomicBoolean cleared = new AtomicBoolean(false);
-            for (Constructor<?> ctor : ctors) {
-                installHook(ctor, chain -> {
-                    try {
-                        return chain.proceed();
-                    } finally {
-                        if (cleared.compareAndSet(false, true)) {
-                            if (clearCnDeferBroadcast(deferListField)) {
-                                hookOk("DomesticPolicyManager.CN_DEFER_BROADCAST cleared (ctor)");
-                            } else {
-                                installDeferBroadcastFallback(DomesticClass);
-                            }
-                        }
-                    }
-                });
-            }
-            hookOk("DomesticPolicyManager constructors watcher x" + ctors.length);
-            return;
-        }
-
-        installDeferBroadcastFallback(DomesticClass);
     }
 
     // ---------------- system_server:ListAppsManager ----------------
@@ -807,15 +696,16 @@ public class Hooker extends XposedModule {
             hookFail("ListAppsManager class", new ClassNotFoundException("class not found"));
             return;
         }
-        // HyperOS 4:字段全部 static 且非 final(SYSTEM_BLACK_LIST / USE_DATA_WHITE_LIST / D02 NO_RESTRICT_CTRL_WHITE_LIST)
+        // HyperOS 4:字段全部 static 且非 final;
+        // 补入 NO_RESTRICT_CTRL_WHITE_LIST 后原生 isNoRestrictFreezeable() 自动返回 false,无需额外 Hook。
         final Field systemBlackField = findField(ListAppsManagerClass, "SYSTEM_BLACK_LIST", "mSystemBlackList");
         final Field useDataWhiteField = findField(ListAppsManagerClass, "USE_DATA_WHITE_LIST", "mUseDataWhiteList");
         final Field noRestrictWhiteField = findField(ListAppsManagerClass, "NO_RESTRICT_CTRL_WHITE_LIST");
 
-        // 仅在热重载时于安装期检查并写时复制修补已填充的静态集合;
-        // 冷启动阶段不触碰静态字段,由构造器 Hook 在系统初始化完数组后安全修补。
         if (isHotReload) {
-            patchListAppsFields(null, systemBlackField, useDataWhiteField, noRestrictWhiteField, true);
+            patchCollectionField(null, systemBlackField, "ListAppsManager.SYSTEM_BLACK_LIST", false, true, true);
+            patchCollectionField(null, useDataWhiteField, "ListAppsManager.USE_DATA_WHITE_LIST", true, true, true);
+            patchCollectionField(null, noRestrictWhiteField, "ListAppsManager.NO_RESTRICT_CTRL_WHITE_LIST", true, true, true);
         }
 
         for (Constructor<?> ctor : ListAppsManagerClass.getDeclaredConstructors()) {
@@ -823,69 +713,14 @@ public class Hooker extends XposedModule {
                 try {
                     return chain.proceed();
                 } finally {
-                    patchListAppsFields(chain.getThisObject(), systemBlackField, useDataWhiteField,
-                            noRestrictWhiteField, false);
+                    Object self = chain.getThisObject();
+                    patchCollectionField(self, systemBlackField, "ListAppsManager.SYSTEM_BLACK_LIST", false, false, false);
+                    patchCollectionField(self, useDataWhiteField, "ListAppsManager.USE_DATA_WHITE_LIST", true, false, false);
+                    patchCollectionField(self, noRestrictWhiteField, "ListAppsManager.NO_RESTRICT_CTRL_WHITE_LIST", true, false, false);
                 }
             });
         }
         hookOk("ListAppsManager constructors x" + ListAppsManagerClass.getDeclaredConstructors().length);
-    }
-
-    private void patchListAppsFields(Object target, Field systemBlackField, Field useDataWhiteField,
-                                     Field noRestrictWhiteField, boolean hotReloadCow) {
-        patchOneListAppsField(target, systemBlackField, "ListAppsManager.SYSTEM_BLACK_LIST",
-                false, hotReloadCow);
-        patchOneListAppsField(target, useDataWhiteField, "ListAppsManager.USE_DATA_WHITE_LIST",
-                true, hotReloadCow);
-        patchOneListAppsField(target, noRestrictWhiteField, "ListAppsManager.NO_RESTRICT_CTRL_WHITE_LIST",
-                true, hotReloadCow);
-    }
-
-    /**
-     * 修补单个 ListAppsManager 集合字段:
-     * <ul>
-     *   <li>兼容静态字段与旧版实例字段回退(非静态字段在 {@code target == null} 时跳过,避免 NPE);</li>
-     *   <li>热重载路径({@code hotReloadCow == true})先只读检查,确需修改时采用写时复制(Copy-on-Write)
-     *       原子替换静态引用,避免原位修改并发读写中的非线程安全 {@code HashSet}/{@code ArrayList}。</li>
-     * </ul>
-     */
-    @SuppressWarnings("unchecked")
-    private void patchOneListAppsField(Object target, Field field, String label,
-                                       boolean add, boolean hotReloadCow) {
-        if (field == null) return;
-        boolean isStatic = Modifier.isStatic(field.getModifiers());
-        if (!isStatic && target == null) return;
-        try {
-            Object val = field.get(isStatic ? null : target);
-            if (!(val instanceof Collection<?> col)) return;
-            if (hotReloadCow) {
-                if (col.isEmpty()) return;
-                boolean alreadySatisfied = add
-                        ? col.contains(GMS_PACKAGE_NAME)
-                        : !col.contains(GMS_PACKAGE_NAME);
-                if (alreadySatisfied) return;
-                if (isStatic && !Modifier.isFinal(field.getModifiers())) {
-                    Collection<String> copy;
-                    if (col instanceof Set<?>) {
-                        copy = new HashSet<>((Collection<String>) col);
-                    } else if (col instanceof List<?>) {
-                        copy = new ArrayList<>((Collection<String>) col);
-                    } else {
-                        copy = null;
-                    }
-                    if (copy != null && patchStringCollectionUnlocked(copy, GMS_PACKAGE_NAME, add)) {
-                        field.set(null, copy);
-                        hookOk(label + (add ? " + GMS (COW)" : " - GMS (COW)"));
-                        return;
-                    }
-                }
-            }
-            if (patchStringCollection(col, GMS_PACKAGE_NAME, add)) {
-                hookOk(label + (add ? " + GMS" : " - GMS"));
-            }
-        } catch (Throwable e) {
-            hookFail(label, e);
-        }
     }
 
     // ---------------- system_server:AwareResourceControl ----------------
@@ -897,20 +732,31 @@ public class Hooker extends XposedModule {
             return;
         }
         final Field noNetworkField = findField(AwareClass, "mNoNetworkBlackUids", "mNoNetworkBlackList");
+
+        // 热重载补盲:通过 GreezeManagerService.sInstance -> mPowerStrategyMode -> mAware 修补已有实例
+        if (isHotReload && noNetworkField != null) {
+            try {
+                Class<?> greezeClass = findClass(classLoader, "com.miui.server.greeze.GreezeManagerService");
+                Field sInstanceField = greezeClass == null ? null : findField(greezeClass, "sInstance");
+                Object greeze = sInstanceField == null ? null : sInstanceField.get(null);
+                Object strategy = getFieldValue(greeze, "mPowerStrategyMode");
+                Object awareCtrl = getFieldValue(strategy, "mAware");
+                if (awareCtrl != null) {
+                    patchCollectionField(awareCtrl, noNetworkField,
+                            "AwareResourceControl.mNoNetworkBlackUids", false, true, false);
+                }
+            } catch (Throwable e) {
+                hookFail("AwareResourceControl hot-reload patch", e);
+            }
+        }
+
         for (Constructor<?> ctor : AwareClass.getDeclaredConstructors()) {
             installHook(ctor, chain -> {
                 try {
                     return chain.proceed();
                 } finally {
-                    try {
-                        if (noNetworkField != null
-                                && patchStringCollection(noNetworkField.get(chain.getThisObject()),
-                                GMS_PACKAGE_NAME, false)) {
-                            hookOk("AwareResourceControl.mNoNetworkBlackUids - GMS");
-                        }
-                    } catch (Throwable e) {
-                        hookFail("AwareResourceControl.mNoNetworkBlackUids", e);
-                    }
+                    patchCollectionField(chain.getThisObject(), noNetworkField,
+                            "AwareResourceControl.mNoNetworkBlackUids", false, false, false);
                 }
             });
         }
@@ -926,7 +772,7 @@ public class Hooker extends XposedModule {
                 : findField(broadcastRecordClass, "callerPackage", "callerPkg", "callingPackage");
 
         String[] queueCandidates = {
-                "com.android.server.am.BroadcastQueueModernStubImpl", // HyperOS 1.x~4.x(已确认存在)
+                "com.android.server.am.BroadcastQueueModernStubImpl", // HyperOS 1.x~4.x
                 "com.android.server.am.BroadcastQueueImpl",           // MIUI 13
                 "com.android.server.am.BroadcastQueueInjector",       // MIUI 12
                 "com.android.server.am.BroadcastQueue",               // AOSP 17 新队列
@@ -939,7 +785,6 @@ public class Hooker extends XposedModule {
             Method m = findMethodByName(c, "checkApplicationAutoStart");
             if (m == null) continue;
             checkedClass = c;
-            // 安装期精确定位 BroadcastRecord 参数下标(通常为 1),彻底消除热路径反射异常。
             final int recordIdx = broadcastRecordClass == null ? -1 : findArgIndex(m, broadcastRecordClass);
             if (recordIdx >= 0) {
                 installHook(m, chain -> {
@@ -961,8 +806,6 @@ public class Hooker extends XposedModule {
             }
             hookOk(c.getName() + ".checkApplicationAutoStart"
                     + (recordIdx >= 0 ? " (record@" + recordIdx + ")" : ""));
-            // 注意:不可 hook checkReceiverIfRestricted 返回 false —— 那样会跳过
-            // isRestrictReceiver 内部的 thawUidAsync 解冻逻辑,导致冻结目标对广播无响应。
             break;
         }
         if (checkedClass == null) {
@@ -971,8 +814,7 @@ public class Hooker extends XposedModule {
 
         var AutoStartClass = findClass(classLoader, "com.android.server.am.AutoStartManagerServiceStubImpl");
         if (AutoStartClass != null) {
-            // 3 参版仅转发至 4 参版,而 JobServiceContextImpl.checkIfCancelJob 直接调用 4 参版,
-            // 优先 hook 4 参版即可同时覆盖全部路径。
+            // 3 参版仅转发至 4 参版,且 JobServiceContextImpl.checkIfCancelJob 直接调用 4 参版
             final Method m = findMethodLoose(AutoStartClass, 4, "isAllowStartService");
             if (m != null) {
                 final int intentIdx = findArgIndex(m, Intent.class);
@@ -997,44 +839,6 @@ public class Hooker extends XposedModule {
         }
     }
 
-    // ---------------- system_server:ProcessPolicy ----------------
-
-    private void hookProcessPolicy(ClassLoader classLoader) {
-        var ProcessPolicyClass = findClass(classLoader, "com.android.server.am.ProcessPolicy");
-        if (ProcessPolicyClass == null) {
-            hookFail("ProcessPolicy class", new ClassNotFoundException("ProcessPolicy not found"));
-            return;
-        }
-        final Method getWhiteListMethod = findMethodLoose(ProcessPolicyClass, 1, "getWhiteList");
-        if (getWhiteListMethod != null) {
-            final int flagsIdx = findArgIndex(getWhiteListMethod, int.class);
-            installHook(getWhiteListMethod, chain -> {
-                var result = chain.proceed();
-                int flags = 0;
-                if (flagsIdx >= 0) {
-                    if (chain.getArg(flagsIdx) instanceof Integer i) flags = i;
-                } else {
-                    for (Object a : chain.getArgs()) {
-                        if (a instanceof Integer i2) {
-                            flags = i2;
-                            break;
-                        }
-                    }
-                }
-                if ((flags & 1) != 0 && result instanceof List<?>) {
-                    @SuppressWarnings("unchecked")
-                    var whiteList = (List<String>) result;
-                    if (!whiteList.contains(GMS_PACKAGE_NAME)) whiteList.add(GMS_PACKAGE_NAME);
-                    if (!whiteList.contains(GMS_PERSISTENT_PROCESS_NAME)) {
-                        whiteList.add(GMS_PERSISTENT_PROCESS_NAME);
-                    }
-                }
-                return result;
-            });
-            hookOk("ProcessPolicy." + getWhiteListMethod.getName());
-        }
-    }
-
     // ---------------- system_server:睡眠模式 eBPF 防火墙链 ----------------
 
     /** 缓存 system_server 侧的 GMS appId(uid % 100000,避免重复查 PackageManager)。 */
@@ -1055,10 +859,10 @@ public class Hooker extends XposedModule {
     }
 
     /**
-     * 国行睡眠模式(23:00-07:00) + 地震预警开启时,MiuiNetworkPolicyManagerService 启用
-     * BpfNetMaps.enableSleepModeChain(true) [bit 0x4000] 仅放行 mSleepModeWhitelistUids。
-     * 在 setSleepModeWhitelistUidRules() 执行前将所有用户(含分身)下的 GMS UID 补入白名单集合,
-     * 退出睡眠或亮屏时由原 clearSleepModeWhitelistUidRules() 自动清理,不留脏规则。
+     * 国行睡眠模式开启 BpfNetMaps.enableSleepModeChain(true) [bit 0x4000] 前,
+     * MiuiNetworkPolicyManagerService 仅在 mSleepModeWhitelistUids 非空时同步调用
+     * setSleepModeWhitelistUidRules()。在此处将全用户(含分身)GMS UID 补入白名单,
+     * 既确保断网链生效时放行 GMS,又绝不会像修改 PowerKeeper 白名单那样在空名单时反向激活断网链。
      */
     private void hookSleepModeNetworkPolicy(ClassLoader classLoader) {
         var NetPolicyClass = findClass(classLoader,
@@ -1220,16 +1024,16 @@ public class Hooker extends XposedModule {
             if (chain.getArg(intentArgIndex) instanceof Intent intent
                     && ACTION_REMOTE_INTENT.equals(intent.getAction())
                     && getRecordInvoker != null) {
-                boolean fromGms = false;
+                ApplicationInfo callerInfo = null;
                 try {
                     Object app = getRecordInvoker.invoke(chain.getThisObject(), chain.getArg(0));
                     if (app != null && infoField.get(app) instanceof ApplicationInfo info
                             && GMS_PACKAGE_NAME.equals(info.packageName)) {
-                        fromGms = true;
+                        callerInfo = info;
                     }
                 } catch (Throwable ignored) {
                 }
-                if (fromGms) {
+                if (callerInfo != null) {
                     String packageName = intent.getPackage();
                     if (packageName == null && intent.getComponent() != null) {
                         packageName = intent.getComponent().getPackageName();
@@ -1237,7 +1041,7 @@ public class Hooker extends XposedModule {
                     if (finalPemCtor != null && finalPemAdd != null
                             && packageName != null
                             && mContextField.get(chain.getThisObject()) instanceof Context mContext) {
-                        int userId = 0;
+                        int userId = callerInfo.uid >= 0 ? (callerInfo.uid / PER_USER_RANGE) : 0;
                         if (userIdIdx >= 0 && chain.getArg(userIdIdx) instanceof Integer u && u >= 0) {
                             userId = u;
                         }
@@ -1249,7 +1053,7 @@ public class Hooker extends XposedModule {
                                 finalPemAdd.invoke(mgr,
                                         packageName,
                                         102 /* PowerExemptionManager.REASON_PUSH_MESSAGING_OVER_QUOTA */,
-                                        "GOOGLE_C2DM", 2000L);
+                                        "GOOGLE_C2DM", 10000L);
                             }
                         } catch (Throwable e) {
                             hookFail("PowerExemptionManager(user=" + userId + ")", e);
@@ -1277,9 +1081,7 @@ public class Hooker extends XposedModule {
     private static int resolveGmsAppId(Object holder) {
         int appId = sGmsAppId;
         if (appId > 0) return appId;
-        // Controller.mContext 为 AppStandbyController 父类真实字段;
-        // DeviceIdlePolicyHelper 的 Context 字段真实 DEX 名为 "c"(若未来被混淆改名则按 Context 类型兜底)。
-        Object ctx = getFieldValue(holder, "mContext", "c");
+        Object ctx = getFieldValue(holder, "mContext");
         if (!(ctx instanceof Context)) {
             ctx = getFieldValueByType(holder, Context.class);
         }
@@ -1298,118 +1100,36 @@ public class Hooker extends XposedModule {
 
     /**
      * PowerKeeper AppStandby 限网豁免(云控开启 mCloudRequiresMiuiStandbyEnable 时活跃):
-     * <pre>
-     * AppStandbyController.updateRuleForUidLocked(uid, rule=1)
-     *   → setUidState(uid, allow=false)
-     *     → DeviceIdlePolicyHelper.r(uid, disallow=true)
-     *       → IUsageStatsManager.setAppInactive(pkg, true, userId)
-     *         → 触发内核 STANDBY_MATCH / miui_standby 防火墙链限网
-     * </pre>
+     * 在唯一上游入口 {@code AppStandbyController.updateRuleForUidLocked(uid, rule)} 将 GMS 的
+     * {@code rule=1} 强制改为 {@code 0},同时阻断下游 {@code setUidState(uid, false)} →
+     * {@code DeviceIdlePolicyHelper.r(uid, true)}、{@code mUidState} 标记与断网广播,
+     * 无需再 Hook 混淆方法 {@code DeviceIdlePolicyHelper.r}。
      */
     private void hookStandbyNetworkExemption(ClassLoader classLoader) {
         var StandbyClass = findClass(classLoader,
                 "com.miui.powerkeeper.controller.AppStandbyController");
-        if (StandbyClass != null) {
-            final Method updateRule = findMethodLoose(StandbyClass, 2, "updateRuleForUidLocked");
-            if (updateRule != null) {
-                installHook(updateRule, chain -> {
-                    int uid = chain.getArg(0) instanceof Integer i ? i : -1;
-                    if (uid > 0 && (uid % PER_USER_RANGE) == resolveGmsAppId(chain.getThisObject())
-                            && chain.getArg(1) instanceof Integer rule && rule == 1) {
-                        hookOk("StandbyRule: GMS 待机断网规则被豁免 (uid=" + uid + ")");
-                        return chain.proceed(new Object[]{uid, 0});
-                    }
-                    return chain.proceed();
-                });
-                int deopt = deoptimizeCallers(StandbyClass, "onEnable", "onSetUidPolicy", "updateRuleForAllUids")
-                        + deoptimizeInnerClassMethod(StandbyClass, null, "onAppRuleChange", int.class, int.class);
-                hookOk("AppStandbyController." + updateRule.getName() + " (deopt callers=" + deopt + ")");
-            } else {
-                hookFail("AppStandbyController.updateRuleForUidLocked",
-                        new NoSuchMethodException("updateRuleForUidLocked"));
-            }
-        }
-
-        var HelperClass = findClass(classLoader, "com.miui.powerkeeper.DeviceIdlePolicyHelper");
-        if (HelperClass != null) {
-            Method disallowMethod = findMethod(HelperClass, "r", int.class, boolean.class);
-            if (disallowMethod != null && disallowMethod.getReturnType() != void.class) {
-                disallowMethod = null;
-            }
-            if (disallowMethod == null) {
-                // 混淆名重排兜底:寻找唯一的 public void (int, boolean) 实例方法
-                Method unique = null;
-                int matches = 0;
-                for (Method m : HelperClass.getDeclaredMethods()) {
-                    int mods = m.getModifiers();
-                    if (Modifier.isPublic(mods) && !Modifier.isStatic(mods)
-                            && m.getReturnType() == void.class
-                            && m.getParameterCount() == 2
-                            && m.getParameterTypes()[0] == int.class
-                            && m.getParameterTypes()[1] == boolean.class) {
-                        unique = m;
-                        matches++;
-                    }
-                }
-                if (matches == 1) {
-                    unique.setAccessible(true);
-                    disallowMethod = unique;
-                }
-            }
-            if (disallowMethod != null) {
-                installHook(disallowMethod, chain -> {
-                    int uid = chain.getArg(0) instanceof Integer i ? i : -1;
-                    if (uid > 0 && Boolean.TRUE.equals(chain.getArg(1))
-                            && (uid % PER_USER_RANGE) == resolveGmsAppId(chain.getThisObject())) {
-                        hookOk("StandbyNet: GMS 断网下发被豁免 (uid=" + uid + ")");
-                        return chain.proceed(new Object[]{uid, Boolean.FALSE});
-                    }
-                    return chain.proceed();
-                });
-                int deopt = deoptimizeCallers(StandbyClass, "setUidState");
-                hookOk("DeviceIdlePolicyHelper." + disallowMethod.getName() + "(int,boolean) (deopt callers=" + deopt + ")");
-            } else {
-                hookFail("DeviceIdlePolicyHelper.r(int,boolean)",
-                        new NoSuchMethodException("unique public void (int,boolean) not found"));
-            }
-        } else {
-            hookFail("DeviceIdlePolicyHelper class", new ClassNotFoundException("DeviceIdlePolicyHelper not found"));
-        }
-    }
-
-    // ---------------- powerkeeper:睡眠模式网络白名单 ----------------
-
-    private void hookSleepModeWhitelist(ClassLoader classLoader) {
-        var SleepModeClass = findClass(classLoader,
-                "com.miui.powerkeeper.statemachine.PhoneSleepModeController");
-        if (SleepModeClass == null) {
-            hookFail("PhoneSleepModeController class", new ClassNotFoundException("class not found"));
+        if (StandbyClass == null) {
+            hookFail("AppStandbyController class", new ClassNotFoundException("class not found"));
             return;
         }
-        Method getWhiteListMethod = findMethodLoose(SleepModeClass, 0,
-                "getCloudAppsNetWhiteListOfEarthquakeWarn");
-        if (getWhiteListMethod == null) {
-            hookFail("PhoneSleepModeController.getCloudAppsNetWhiteListOfEarthquakeWarn",
-                    new NoSuchMethodException("getCloudAppsNetWhiteListOfEarthquakeWarn"));
+        final Method updateRule = findMethodLoose(StandbyClass, 2, "updateRuleForUidLocked");
+        if (updateRule == null) {
+            hookFail("AppStandbyController.updateRuleForUidLocked",
+                    new NoSuchMethodException("updateRuleForUidLocked"));
             return;
         }
-        installHook(getWhiteListMethod, chain -> {
-            Object result = chain.proceed();
-            if (result instanceof String[] apps) {
-                for (String app : apps) {
-                    if (GMS_PACKAGE_NAME.equals(app)) {
-                        return result;
-                    }
-                }
-                String[] expanded = Arrays.copyOf(apps, apps.length + 1);
-                expanded[apps.length] = GMS_PACKAGE_NAME;
-                hookOk("PhoneSleepModeController: appended GMS to sleep network whitelist");
-                return expanded;
+        installHook(updateRule, chain -> {
+            int uid = chain.getArg(0) instanceof Integer i ? i : -1;
+            if (uid > 0 && (uid % PER_USER_RANGE) == resolveGmsAppId(chain.getThisObject())
+                    && chain.getArg(1) instanceof Integer rule && rule == 1) {
+                hookOk("StandbyRule: GMS 待机断网规则被豁免 (uid=" + uid + ")");
+                return chain.proceed(new Object[]{uid, 0});
             }
-            return result;
+            return chain.proceed();
         });
-        int deopt = deoptimizeCallers(SleepModeClass, "whitelistCloudAppsForEarthquakeWarning");
-        hookOk("PhoneSleepModeController." + getWhiteListMethod.getName() + " (deopt callers=" + deopt + ")");
+        int deopt = deoptimizeCallers(StandbyClass, "onEnable", "onSetUidPolicy", "updateRuleForAllUids")
+                + deoptimizeInnerClassMethod(StandbyClass, null, "onAppRuleChange", int.class, int.class);
+        hookOk("AppStandbyController." + updateRule.getName() + " (deopt callers=" + deopt + ")");
     }
 
     // ---------------- powerkeeper:GlobalFeatureConfigureHelper ----------------
@@ -1421,8 +1141,7 @@ public class Hooker extends XposedModule {
             hookFail("GlobalFeatureConfigureHelper class", new ClassNotFoundException("class not found"));
             return;
         }
-        // DEX 中存在 (Context) 与 (Bundle) 两个重载,PowerKeeperAppConfigure 业务调用全部使用 (Bundle);
-        // 必须按 Bundle.class 精确匹配,避免 findMethodByName 误命中排在前面的 (Context) 重载。
+        // DEX 中存在 (Context) 与 (Bundle) 两个重载,PowerKeeperAppConfigure 业务调用全部使用 (Bundle)
         Method getDozeWhiteListAppsMethod = findMethod(HelperClass, "getDozeWhiteListApps", Bundle.class);
         if (getDozeWhiteListAppsMethod == null) {
             getDozeWhiteListAppsMethod = findMethodByName(HelperClass, "getDozeWhiteListApps");
@@ -1583,7 +1302,7 @@ public class Hooker extends XposedModule {
         }
     }
 
-    /** 沿类层级向上按字段类型查找并读取首个非静态匹配字段的值(抗单字母混淆重命名)。 */
+    /** 沿类层级向上按字段类型查找并读取首个非静态匹配字段的值(抗混淆重命名)。 */
     private static Object getFieldValueByType(Object obj, Class<?> targetType) {
         if (obj == null || targetType == null) return null;
         for (Class<?> cur = obj.getClass(); cur != null; cur = cur.getSuperclass()) {

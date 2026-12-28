@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 消息气泡（拆分为独立的渐变填充与纯白描边路径，避免 VectorDrawable 将半透明渐变串用到 stroke） -->
+    <group>
+        <clip-path android:pathData="M0,0 L108,0 L108,108 L0,108 Z M84.2,48.3 A7,7 0 1,0 70.2,48.3 A7,7 0 1,0 84.2,48.3 Z" />
+        <path android:pathData="M35.9,67.3 A12,12 0 0,1 37.27,44.31 A4,4 0 0,0 40.28,41.22 A14,14 0 0,1 67.72,41.22 A4,4 0 0,0 70.73,44.31 A12,12 0 0,1 68,68 H47 L37,75 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="80"
+                    android:endY="75"
+                    android:startX="26"
+                    android:startY="30"
+                    android:type="linear">
+                    <item
+                        android:color="#38FFFFFF"
+                        android:offset="0" />
+                    <item
+                        android:color="#0FFFFFFF"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M35.9,67.3 A12,12 0 0,1 37.27,44.31 A4,4 0 0,0 40.28,41.22 A14,14 0 0,1 67.72,41.22 A4,4 0 0,0 70.73,44.31 A12,12 0 0,1 68,68 H47 L37,75 Z"
+            android:strokeAlpha="1.0"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4" />
+    </group>
+
+    <!-- Firebase 风格外火焰（橙 → 黄） -->
+    <path android:pathData="M54,37.5 C59,43.5 64,47.5 64,54.5 A10,10 0 0,1 44,54.5 C44,50 46.5,47 49,44 C49.4,46.6 50.8,48.4 52.6,49 C52,45 52.4,41 54,37.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="37.5"
+                android:startX="54"
+                android:startY="64.5"
+                android:type="linear">
+                <item
+                    android:color="#FFFF6D00"
+                    android:offset="0" />
+                <item
+                    android:color="#FFFFA000"
+                    android:offset="0.6" />
+                <item
+                    android:color="#FFFFCA28"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 内火焰高光 -->
+    <path android:pathData="M54,49.5 C57,52.5 59,54.5 59,57.5 A5,5 0 0,1 49,57.5 C49,54.5 51,52.5 54,49.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="49.5"
+                android:startX="54"
+                android:startY="62.5"
+                android:type="linear">
+                <item
+                    android:color="#FFFFE082"
+                    android:offset="0" />
+                <item
+                    android:color="#FFFFCA28"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 新通知角标（Firebase 黄点缀） -->
+    <path
+        android:fillColor="#FFFFCA28"
+        android:pathData="M81.8,48.3 A4.6,4.6 0 1,1 72.6,48.3 A4.6,4.6 0 1,1 81.8,48.3 Z" />
+</vector>
