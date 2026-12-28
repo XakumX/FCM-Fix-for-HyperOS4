@@ -45,7 +45,7 @@ import io.github.libxposed.api.XposedModule;
  *       {@code FLAG_INCLUDE_STOPPED_PACKAGES}。</li>
  * </ul>
  *
- * <p>所有方法查找带"候选名 + 参数弹性匹配 + 逐块 try/catch"回退(见 {@link Utils}),
+ * <p>所有方法查找带"候选名 + 参数弹性匹配 + 逐块 try/catch"回退,
  * 每个 hook 成败分别输出 {@code [OK]}/{@code [FAIL]} 日志便于 OTA 后排查。
  */
 @SuppressLint("PrivateApi")
@@ -132,8 +132,8 @@ public class Hooker extends XposedModule {
             }
             caller = fieldValue(callerField, obj, "callerPackage", "callerPkg", "callingPackage");
         } else {
-            intent = Utils.getFieldOrNull(obj, "intent");
-            caller = Utils.getFieldOrNull(obj, "callerPackage", "callerPkg", "callingPackage");
+            intent = getFieldValue(obj, "intent");
+            caller = getFieldValue(obj, "callerPackage", "callerPkg", "callingPackage");
         }
         if (!(intent instanceof Intent it) || !ACTION_REMOTE_INTENT.equals(it.getAction())) return false;
         return GMS_PACKAGE_NAME.equals(caller) || GMS_PERSISTENT_PROCESS_NAME.equals(caller);
@@ -147,7 +147,7 @@ public class Hooker extends XposedModule {
             } catch (Throwable ignored) {
             }
         }
-        return Utils.getFieldOrNull(obj, fallbackNames);
+        return getFieldValue(obj, fallbackNames);
     }
 
     private static boolean isFcmIntent(Object arg) {
@@ -303,7 +303,7 @@ public class Hooker extends XposedModule {
     // ---------------- system_server:GreezeManagerService ----------------
 
     private void hookGreezeManagerService(ClassLoader classLoader) {
-        var GreezeManagerServiceClass = Utils.findClass(classLoader,
+        var GreezeManagerServiceClass = findClass(classLoader,
                 "com.miui.server.greeze.GreezeManagerService");
         if (GreezeManagerServiceClass == null) {
             hookFail("GreezeManagerService class", new ClassNotFoundException("class not found"));
@@ -318,7 +318,7 @@ public class Hooker extends XposedModule {
                             return chain.proceed();
                         } finally {
                             try {
-                                Field f = Utils.findField(GreezeManagerServiceClass,
+                                Field f = findField(GreezeManagerServiceClass,
                                         "mGmsLimitEnabled", "mGmsLimitEnable", "mGmsLimit");
                                 if (f != null) {
                                     f.setBoolean(chain.getThisObject(), false);
@@ -333,7 +333,7 @@ public class Hooker extends XposedModule {
         }
 
         // 1) isAllowBroadcast:5 参签名确认存在(弹性回退)
-        final Method isAllowBroadcast = Utils.findMethodLoose(GreezeManagerServiceClass, 5, "isAllowBroadcast");
+        final Method isAllowBroadcast = findMethodLoose(GreezeManagerServiceClass, 5, "isAllowBroadcast");
         if (isAllowBroadcast != null) {
             hb(isAllowBroadcast)
                     .intercept(chain -> {
@@ -378,7 +378,7 @@ public class Hooker extends XposedModule {
         }
 
         // 2) deferBroadcastForMiui(String):重连广播不延迟(签名确认存在)
-        final Method deferBroadcastForMiui = Utils.findMethodLoose(GreezeManagerServiceClass, 1, "deferBroadcastForMiui");
+        final Method deferBroadcastForMiui = findMethodLoose(GreezeManagerServiceClass, 1, "deferBroadcastForMiui");
         if (deferBroadcastForMiui != null) {
             hb(deferBroadcastForMiui)
                     .intercept(chain -> {
@@ -394,7 +394,7 @@ public class Hooker extends XposedModule {
         }
 
         // 3) updateGmsNetStatus(boolean):HyperOS 4 的 GMS 限制入口,强制不限制
-        final Method updateGmsNetStatus = Utils.findMethodLoose(GreezeManagerServiceClass, 1, "updateGmsNetStatus");
+        final Method updateGmsNetStatus = findMethodLoose(GreezeManagerServiceClass, 1, "updateGmsNetStatus");
         if (updateGmsNetStatus != null) {
             hb(updateGmsNetStatus)
                     .intercept(chain -> {
@@ -411,7 +411,7 @@ public class Hooker extends XposedModule {
         // 4) checkImmobulusModeRestrict(String,String):LaunchMode 下目标包不在
         //    mImmobulusModeWhiteList 时广播不解冻(默认仅含 com.xiaomi.metoknlp),
         //    导致冻结中的目标应用对 FCM 广播无响应 → FCM 广播一律允许解冻
-        final Method checkImmobulusModeRestrict = Utils.findMethodLoose(GreezeManagerServiceClass, 2, "checkImmobulusModeRestrict");
+        final Method checkImmobulusModeRestrict = findMethodLoose(GreezeManagerServiceClass, 2, "checkImmobulusModeRestrict");
         if (checkImmobulusModeRestrict != null) {
             hb(checkImmobulusModeRestrict)
                     .intercept(chain -> {
@@ -442,7 +442,7 @@ public class Hooker extends XposedModule {
     // ---------------- system_server:AurogonImmobulusMode ----------------
 
     private void hookAurogonImmobulusMode(ClassLoader classLoader) {
-        var AurogonImmobulusModeClass = Utils.findClass(classLoader,
+        var AurogonImmobulusModeClass = findClass(classLoader,
                 "com.miui.server.greeze.AurogonImmobulusMode");
         if (AurogonImmobulusModeClass == null) {
             hookFail("AurogonImmobulusMode class", new ClassNotFoundException("class not found"));
@@ -451,10 +451,10 @@ public class Hooker extends XposedModule {
 
         // 把 GMS 加回 Aurogon 白名单(mAllowList)并同步 native 层;
         // 同时加入 mNoRestrictAppSet(QuickFreeze 执行时的唯一豁免集合)
-        final Method transferLocalAllowList = Utils.findMethodLoose(AurogonImmobulusModeClass, 1, "TransfermLocalAllowList");
+        final Method transferLocalAllowList = findMethodLoose(AurogonImmobulusModeClass, 1, "TransfermLocalAllowList");
         // 预解析字段,回调内不再反射查找
-        final Field mAllowListField = Utils.findField(AurogonImmobulusModeClass, "mAllowList");
-        final Field mNoRestrictAppSetField = Utils.findField(AurogonImmobulusModeClass, "mNoRestrictAppSet");
+        final Field mAllowListField = findField(AurogonImmobulusModeClass, "mAllowList");
+        final Field mNoRestrictAppSetField = findField(AurogonImmobulusModeClass, "mNoRestrictAppSet");
 
         XposedInterface.Hooker ensureGmsAllowed = chain -> {
             try {
@@ -472,7 +472,7 @@ public class Hooker extends XposedModule {
                     .intercept(ensureGmsAllowed);
             deoptimize(ctor);
         }
-        Method updateCloudMethod = Utils.findMethodByName(AurogonImmobulusModeClass, "updateCloudAllowList");
+        Method updateCloudMethod = findMethodByName(AurogonImmobulusModeClass, "updateCloudAllowList");
         if (updateCloudMethod != null) {
             hb(updateCloudMethod)
                     .intercept(ensureGmsAllowed);
@@ -480,7 +480,7 @@ public class Hooker extends XposedModule {
             hookOk("AurogonImmobulusMode.updateCloudAllowList");
         }
         // Settings(MILLET_NO_RESTRICT_APP)变化时会清空重建 mNoRestrictAppSet,补加钩子
-        Method getNoRestrictMethod = Utils.findMethodByName(AurogonImmobulusModeClass, "getNoRestrictApps");
+        Method getNoRestrictMethod = findMethodByName(AurogonImmobulusModeClass, "getNoRestrictApps");
         if (getNoRestrictMethod != null) {
             hb(getNoRestrictMethod)
                     .intercept(chain -> {
@@ -539,13 +539,13 @@ public class Hooker extends XposedModule {
     // ---------------- system_server:DomesticPolicyManager ----------------
 
     private void hookDomesticPolicyManager(ClassLoader classLoader) {
-        var DomesticPolicyManagerClass = Utils.findClass(classLoader,
+        var DomesticPolicyManagerClass = findClass(classLoader,
                 "com.miui.server.greeze.DomesticPolicyManager");
         if (DomesticPolicyManagerClass == null) {
             hookFail("DomesticPolicyManager class", new ClassNotFoundException("class not found"));
             return;
         }
-        final Method deferBroadcast = Utils.findMethodLoose(DomesticPolicyManagerClass, 1, "deferBroadcast");
+        final Method deferBroadcast = findMethodLoose(DomesticPolicyManagerClass, 1, "deferBroadcast");
         if (deferBroadcast != null) {
             hb(deferBroadcast)
                     .intercept(chain -> false);
@@ -559,15 +559,15 @@ public class Hooker extends XposedModule {
     // ---------------- system_server:ListAppsManager ----------------
 
     private void hookListAppsManager(ClassLoader classLoader) {
-        var ListAppsManagerClass = Utils.findClass(classLoader,
+        var ListAppsManagerClass = findClass(classLoader,
                 "com.miui.server.greeze.power.ListAppsManager");
         if (ListAppsManagerClass == null) {
             hookFail("ListAppsManager class", new ClassNotFoundException("class not found"));
             return;
         }
         // HyperOS 4:字段全部 static(SYSTEM_BLACK_LIST / USE_DATA_WHITE_LIST)
-        final Field systemBlackListField = Utils.findField(ListAppsManagerClass, "SYSTEM_BLACK_LIST", "mSystemBlackList");
-        final Field useDataWhiteListField = Utils.findField(ListAppsManagerClass,
+        final Field systemBlackListField = findField(ListAppsManagerClass, "SYSTEM_BLACK_LIST", "mSystemBlackList");
+        final Field useDataWhiteListField = findField(ListAppsManagerClass,
                 "USE_DATA_WHITE_LIST", "mUseDataWhiteList");
         for (Constructor<?> ctor : ListAppsManagerClass.getDeclaredConstructors()) {
             hb(ctor)
@@ -601,7 +601,7 @@ public class Hooker extends XposedModule {
         }
         hookOk("ListAppsManager constructors x" + ListAppsManagerClass.getDeclaredConstructors().length);
         // isInWhiteList(String):对 GMS 直接放行(签名确认存在)
-        final Method isInWhiteList = Utils.findMethodLoose(ListAppsManagerClass, 1, "isInWhiteList");
+        final Method isInWhiteList = findMethodLoose(ListAppsManagerClass, 1, "isInWhiteList");
         if (isInWhiteList != null) {
             hb(isInWhiteList)
                     .intercept(chain -> {
@@ -618,14 +618,14 @@ public class Hooker extends XposedModule {
     // ---------------- system_server:AwareResourceControl ----------------
 
     private void hookAwareResourceControl(ClassLoader classLoader) {
-        var AwareResourceControlClass = Utils.findClass(classLoader,
+        var AwareResourceControlClass = findClass(classLoader,
                 "com.miui.server.greeze.power.AwareResourceControl");
         if (AwareResourceControlClass == null) {
             hookFail("AwareResourceControl class", new ClassNotFoundException("class not found"));
             return;
         }
         // HyperOS 4:mNoNetworkBlackUids 仍在且初始包含 GMS
-        final Field noNetworkField = Utils.findField(AwareResourceControlClass,
+        final Field noNetworkField = findField(AwareResourceControlClass,
                 "mNoNetworkBlackUids", "mNoNetworkBlackList");
         for (Constructor<?> ctor : AwareResourceControlClass.getDeclaredConstructors()) {
             hb(ctor)
@@ -654,10 +654,10 @@ public class Hooker extends XposedModule {
 
     private void hookAutoStartChecks(ClassLoader classLoader) {
         // 预解析 BroadcastRecord 字段,避免热路径每次反射查找
-        var BroadcastRecordClass = Utils.findClass(classLoader, "com.android.server.am.BroadcastRecord");
-        final Field brIntentField = BroadcastRecordClass == null ? null : Utils.findField(BroadcastRecordClass, "intent");
+        var BroadcastRecordClass = findClass(classLoader, "com.android.server.am.BroadcastRecord");
+        final Field brIntentField = BroadcastRecordClass == null ? null : findField(BroadcastRecordClass, "intent");
         final Field brCallerField = BroadcastRecordClass == null ? null
-                : Utils.findField(BroadcastRecordClass, "callerPackage", "callerPkg", "callingPackage");
+                : findField(BroadcastRecordClass, "callerPackage", "callerPkg", "callingPackage");
 
         String[] queueCandidates = {
                 "com.android.server.am.BroadcastQueueModernStubImpl", // HyperOS 1.x~4.x(已确认存在)
@@ -668,9 +668,9 @@ public class Hooker extends XposedModule {
         };
         Class<?> checkedClass = null;
         for (String name : queueCandidates) {
-            Class<?> c = Utils.findClass(classLoader, name);
+            Class<?> c = findClass(classLoader, name);
             if (c == null) continue;
-            Method m = Utils.findMethodByName(c, "checkApplicationAutoStart");
+            Method m = findMethodByName(c, "checkApplicationAutoStart");
             if (m == null) continue;
             checkedClass = c;
             hb(m)
@@ -692,9 +692,9 @@ public class Hooker extends XposedModule {
             hookFail("checkApplicationAutoStart", new ClassNotFoundException("no candidate queue class found"));
         }
 
-        var AutoStartClass = Utils.findClass(classLoader, "com.android.server.am.AutoStartManagerServiceStubImpl");
+        var AutoStartClass = findClass(classLoader, "com.android.server.am.AutoStartManagerServiceStubImpl");
         if (AutoStartClass != null) {
-            final Method m = Utils.findMethodLoose(AutoStartClass, 3, "isAllowStartService");
+            final Method m = findMethodLoose(AutoStartClass, 3, "isAllowStartService");
             if (m != null) {
                 hb(m)
                         .intercept(chain -> {
@@ -719,12 +719,12 @@ public class Hooker extends XposedModule {
     }
 
     private void hookProcessPolicy(ClassLoader classLoader) {
-        var ProcessPolicyClass = Utils.findClass(classLoader, "com.android.server.am.ProcessPolicy");
+        var ProcessPolicyClass = findClass(classLoader, "com.android.server.am.ProcessPolicy");
         if (ProcessPolicyClass == null) {
             hookFail("ProcessPolicy class", new ClassNotFoundException("removed in Android 17 upstream"));
             return;
         }
-        final Method getWhiteListMethod = Utils.findMethodLoose(ProcessPolicyClass, 1, "getWhiteList");
+        final Method getWhiteListMethod = findMethodLoose(ProcessPolicyClass, 1, "getWhiteList");
         if (getWhiteListMethod != null) {
             hb(getWhiteListMethod)
                     .intercept(chain -> {
@@ -768,7 +768,7 @@ public class Hooker extends XposedModule {
     }
 
     private void hookActivityManagerService(ClassLoader classLoader) throws NoSuchFieldException {
-        var ActivityManagerServiceClass = Utils.findClass(classLoader,
+        var ActivityManagerServiceClass = findClass(classLoader,
                 "com.android.server.am.ActivityManagerService");
         if (ActivityManagerServiceClass == null) {
             hookFail("ActivityManagerService class", new ClassNotFoundException("class not found"));
@@ -776,8 +776,8 @@ public class Hooker extends XposedModule {
         }
         var mContextField = ActivityManagerServiceClass.getDeclaredField("mContext");
         mContextField.setAccessible(true);
-        var IApplicationThreadClass = Utils.findClass(classLoader, "android.app.IApplicationThread");
-        var ProcessRecordClass = Utils.findClass(classLoader, "com.android.server.am.ProcessRecord");
+        var IApplicationThreadClass = findClass(classLoader, "android.app.IApplicationThread");
+        var ProcessRecordClass = findClass(classLoader, "com.android.server.am.ProcessRecord");
         if (ProcessRecordClass == null) {
             hookFail("ProcessRecord class", new ClassNotFoundException("class not found"));
             return;
@@ -789,7 +789,7 @@ public class Hooker extends XposedModule {
         Method pemAddTempAllowList = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
-                Class<?> pemClass = Utils.findClass(classLoader, "android.os.PowerExemptionManager");
+                Class<?> pemClass = findClass(classLoader, "android.os.PowerExemptionManager");
                 if (pemClass != null) {
                     pemCtor = pemClass.getDeclaredConstructor(Context.class);
                     pemCtor.setAccessible(true);
@@ -804,14 +804,14 @@ public class Hooker extends XposedModule {
         final Constructor<?> finalPemCtor = pemCtor;
         final Method finalPemAdd = pemAddTempAllowList;
 
-        Method broadcastMethod = Utils.findMethodWithMaxParams(ActivityManagerServiceClass,
+        Method broadcastMethod = findMethodWithMaxParams(ActivityManagerServiceClass,
                 "broadcastIntentWithFeature", "broadcastIntent");
         if (broadcastMethod == null) {
             hookFail("AMS broadcastIntentWithFeature/broadcastIntent",
                     new NoSuchMethodException("broadcastIntentWithFeature"));
             return;
         }
-        int intentArgIndex = Utils.findIntentArgIndex(broadcastMethod);
+        int intentArgIndex = findIntentArgIndex(broadcastMethod);
         if (intentArgIndex < 0) {
             hookFail("AMS broadcast intent arg", new NoSuchMethodException("no Intent param"));
             return;
@@ -819,11 +819,11 @@ public class Hooker extends XposedModule {
 
         Method getRecordMethod = null;
         if (IApplicationThreadClass != null) {
-            getRecordMethod = Utils.findMethodWithFirstParam(ActivityManagerServiceClass,
+            getRecordMethod = findMethodWithFirstParam(ActivityManagerServiceClass,
                     IApplicationThreadClass, "getRecordForAppLOSP", "getRecordForAppLocked");
         }
         if (getRecordMethod == null) {
-            getRecordMethod = Utils.findMethodByName(ActivityManagerServiceClass,
+            getRecordMethod = findMethodByName(ActivityManagerServiceClass,
                     "getRecordForAppLOSP", "getRecordForAppLocked");
         }
         final Method getRecord = getRecordMethod;
@@ -875,7 +875,7 @@ public class Hooker extends XposedModule {
 
     private static int resolveGmsUid(Object holder) {
         if (sGmsUid > 0) return sGmsUid;
-        Object ctx = Utils.getFieldOrNull(holder, "mContext", "f232c");
+        Object ctx = getFieldValue(holder, "mContext", "f232c");
         if (ctx instanceof Context c) {
             try {
                 sGmsUid = c.getPackageManager().getApplicationInfo(GMS_PACKAGE_NAME, 0).uid;
@@ -897,10 +897,10 @@ public class Hooker extends XposedModule {
      */
     private void hookStandbyNetworkExemption(ClassLoader classLoader) {
         // 1) 规则层:rule == 1 表示待机断网(setUidState(uid, rule != 1))
-        var StandbyClass = Utils.findClass(classLoader,
+        var StandbyClass = findClass(classLoader,
                 "com.miui.powerkeeper.controller.AppStandbyController");
         if (StandbyClass != null) {
-            final Method updateRule = Utils.findMethodLoose(StandbyClass, 2, "updateRuleForUidLocked");
+            final Method updateRule = findMethodLoose(StandbyClass, 2, "updateRuleForUidLocked");
             if (updateRule != null) {
                 hb(updateRule)
                         .intercept(chain -> {
@@ -921,9 +921,9 @@ public class Hooker extends XposedModule {
         }
 
         // 2) 下发层:DeviceIdlePolicyHelper.r(uid, disallow)
-        var HelperClass = Utils.findClass(classLoader, "com.miui.powerkeeper.DeviceIdlePolicyHelper");
+        var HelperClass = findClass(classLoader, "com.miui.powerkeeper.DeviceIdlePolicyHelper");
         if (HelperClass != null) {
-            final Method disallowMethod = Utils.findMethod(HelperClass, 2, "r");
+            final Method disallowMethod = findMethod(HelperClass, 2, "r");
             if (disallowMethod != null) {
                 hb(disallowMethod)
                         .intercept(chain -> {
@@ -944,13 +944,13 @@ public class Hooker extends XposedModule {
     // ---------------- powerkeeper:GlobalFeatureConfigureHelper ----------------
 
     private void hookGlobalFeatureConfigureHelper(ClassLoader classLoader) {
-        var GlobalFeatureConfigureHelperClass = Utils.findClass(classLoader,
+        var GlobalFeatureConfigureHelperClass = findClass(classLoader,
                 "com.miui.powerkeeper.provider.GlobalFeatureConfigureHelper");
         if (GlobalFeatureConfigureHelperClass == null) {
             hookFail("GlobalFeatureConfigureHelper class", new ClassNotFoundException("class not found"));
             return;
         }
-        Method getDozeWhiteListAppsMethod = Utils.findMethodByName(GlobalFeatureConfigureHelperClass,
+        Method getDozeWhiteListAppsMethod = findMethodByName(GlobalFeatureConfigureHelperClass,
                 "getDozeWhiteListApps");
         if (getDozeWhiteListAppsMethod != null) {
             hb(getDozeWhiteListAppsMethod)
@@ -969,6 +969,133 @@ public class Hooker extends XposedModule {
         } else {
             hookFail("GlobalFeatureConfigureHelper.getDozeWhiteListApps",
                     new NoSuchMethodException("getDozeWhiteListApps"));
+        }
+    }
+
+    // ---------------- 反射工具(找类 / 找方法 / 找字段) ----------------
+
+    /** 依次尝试候选类名,返回第一个能加载的类;全部失败返回 null。 */
+    private static Class<?> findClass(ClassLoader cl, String... candidates) {
+        for (String name : candidates) {
+            try {
+                return Class.forName(name, false, cl);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 按精确方法名与参数类型查找。 */
+    private static Method findMethod(Class<?> c, String name, Class<?>... paramTypes) {
+        if (c == null) return null;
+        try {
+            Method m = c.getDeclaredMethod(name, paramTypes);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 按方法名 + 参数个数查找。 */
+    private static Method findMethod(Class<?> c, int paramCount, String... names) {
+        if (c == null) return null;
+        for (String name : names) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName().equals(name) && m.getParameterCount() == paramCount) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 按方法名查找(任意参数个数与类型),返回第一个匹配的方法。 */
+    private static Method findMethodByName(Class<?> c, String... names) {
+        if (c == null) return null;
+        for (String name : names) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName().equals(name)) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 先按"方法名 + 参数个数"查找,失败再按方法名模糊查找。 */
+    private static Method findMethodLoose(Class<?> c, int paramCount, String... names) {
+        Method m = findMethod(c, paramCount, names);
+        return m != null ? m : findMethodByName(c, names);
+    }
+
+    /** 在重载中找参数个数最多的版本(用于 broadcastIntentWithFeature 等持续加参的方法)。 */
+    private static Method findMethodWithMaxParams(Class<?> c, String... names) {
+        Method best = null;
+        if (c == null) return null;
+        for (String name : names) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName().equals(name)) {
+                    if (best == null || m.getParameterCount() > best.getParameterCount()) {
+                        best = m;
+                    }
+                }
+            }
+        }
+        if (best != null) best.setAccessible(true);
+        return best;
+    }
+
+    /** 在重载中找第一个参数类型为 {@code paramType} 的版本(用于 getRecordForAppLOSP 双重重载)。 */
+    private static Method findMethodWithFirstParam(Class<?> c, Class<?> paramType, String... names) {
+        if (c == null) return null;
+        for (String name : names) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName().equals(name) && m.getParameterCount() > 0
+                        && m.getParameterTypes()[0] == paramType) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 返回方法参数列表中第一个 Intent 参数的下标;没有则返回 -1。 */
+    private static int findIntentArgIndex(Method m) {
+        Class<?>[] types = m.getParameterTypes();
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] == Intent.class) return i;
+        }
+        return -1;
+    }
+
+    /** 沿类层级向上查找字段(不取值),字段名按候选顺序尝试;失败返回 null。 */
+    private static Field findField(Class<?> c, String... names) {
+        for (Class<?> cur = c; cur != null; cur = cur.getSuperclass()) {
+            for (String name : names) {
+                try {
+                    Field f = cur.getDeclaredField(name);
+                    f.setAccessible(true);
+                    return f;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 沿类层级向上查找并读取字段值,失败返回 null。 */
+    private static Object getFieldValue(Object obj, String... names) {
+        if (obj == null) return null;
+        Field f = findField(obj.getClass(), names);
+        if (f == null) return null;
+        try {
+            return f.get(obj);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 }
